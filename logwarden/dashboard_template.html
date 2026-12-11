@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Logwarden · Incident Dashboard</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/marked@12/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/topojson-client@3/dist/topojson-client.min.js"></script>
+<style>
+  :root{
+    --bg:#07090d; --panel:#0e131a; --panel2:#121922; --line:#1c2531; --line2:#263142;
+    --text:#e6edf5; --muted:#7d8a9c; --dim:#4b5768;
+    --crit:#ff3b4e; --high:#ff8a3d; --med:#ffc94a; --low:#4aa8ff; --ok:#2ee59d;
+    --mono:'JetBrains Mono',ui-monospace,monospace; --sans:'Inter',system-ui,sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{background:var(--bg);color:var(--text);font-family:var(--sans);font-size:14px}
+  body{background:
+      radial-gradient(1200px 600px at 85% -10%, rgba(255,59,78,.08), transparent 60%),
+      radial-gradient(900px 500px at -10% 10%, rgba(74,168,255,.06), transparent 60%),
+      var(--bg);min-height:100vh}
+  .wrap{max-width:1440px;margin:0 auto;padding:24px 28px 48px}
+
+  /* top bar */
+  header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding-bottom:20px;border-bottom:1px solid var(--line);margin-bottom:22px}
+  .brand{display:flex;align-items:center;gap:14px}
+  .logo{width:42px;height:42px;border-radius:11px;display:grid;place-items:center;
+        background:linear-gradient(145deg,#1a0f13,#2a1118);border:1px solid #3a1822;box-shadow:0 0 24px rgba(255,59,78,.25)}
+  .brand h1{font-family:var(--mono);font-size:20px;letter-spacing:.28em;font-weight:700}
+  .brand p{color:var(--muted);font-size:12.5px;margin-top:3px;font-family:var(--mono)}
+  .hdr-right{display:flex;align-items:center;gap:14px}
+  .gen{color:var(--muted);font-family:var(--mono);font-size:12px}
+  .status{font-family:var(--mono);font-weight:700;font-size:12.5px;letter-spacing:.14em;padding:9px 14px 9px 30px;border-radius:999px;position:relative;border:1px solid}
+  .status::before{content:"";position:absolute;left:13px;top:50%;width:8px;height:8px;margin-top:-4px;border-radius:50%;background:currentColor;box-shadow:0 0 0 0 currentColor;animation:ping 1.6s infinite}
+  .status.crit{color:var(--crit);background:rgba(255,59,78,.1);border-color:rgba(255,59,78,.4)}
+  .status.high{color:var(--high);background:rgba(255,138,61,.1);border-color:rgba(255,138,61,.4)}
+  .status.ok{color:var(--ok);background:rgba(46,229,157,.08);border-color:rgba(46,229,157,.35)}
+  @keyframes ping{0%{box-shadow:0 0 0 0 color-mix(in srgb,currentColor 70%,transparent)}80%,100%{box-shadow:0 0 0 9px transparent}}
+
+  /* panels */
+  .panel{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:14px;padding:18px 20px;position:relative;overflow:hidden}
+  .panel h2{font-size:11.5px;font-family:var(--mono);font-weight:500;color:var(--muted);letter-spacing:.16em;text-transform:uppercase;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center}
+  .panel h2 span{color:var(--dim);letter-spacing:.05em}
+  .grid{display:grid;gap:16px;margin-bottom:16px}
+  .kpis{grid-template-columns:repeat(4,1fr)}
+  .row2{grid-template-columns:2fr 1fr}
+  .row3{grid-template-columns:1.05fr 1fr}
+
+  .kpi .v{font-family:var(--mono);font-size:38px;font-weight:700;letter-spacing:-.02em;line-height:1}
+  .kpi .l{color:var(--muted);font-size:12.5px;margin-top:10px}
+  .kpi .sub{color:var(--dim);font-family:var(--mono);font-size:11.5px;margin-top:4px}
+  .kpi.alert{border-color:rgba(255,59,78,.45);background:linear-gradient(180deg,rgba(255,59,78,.12),var(--panel))}
+  .kpi.alert .v{color:var(--crit);text-shadow:0 0 22px rgba(255,59,78,.5)}
+
+  /* map */
+  #map{flex:1;min-height:380px;border-radius:10px;background:radial-gradient(ellipse at center,#0b1119,#06090d);border:1px solid var(--line)}
+  .leaflet-container{background:transparent;font-family:var(--sans)}
+  .leaflet-control-attribution{background:rgba(7,9,13,.7)!important;color:var(--dim)!important;font-size:10px}
+  .leaflet-control-attribution a{color:var(--muted)!important}
+  .leaflet-popup-content-wrapper,.leaflet-popup-tip{background:#121922;color:var(--text);border:1px solid var(--line2);box-shadow:0 8px 30px rgba(0,0,0,.6)}
+  .leaflet-popup-content{font-size:12.5px;line-height:1.5;margin:12px 14px}
+  .leaflet-popup-content img{width:18px;height:12px;object-fit:cover;vertical-align:-1px;border-radius:2px;margin-left:4px}
+  .pin{width:14px;height:14px;border-radius:50%;background:var(--c);box-shadow:0 0 12px var(--c);position:relative}
+  .pin::after{content:"";position:absolute;inset:-8px;border-radius:50%;border:2px solid var(--c);opacity:0;animation:ring 2s infinite}
+  .pin.srv{--c:var(--low);width:16px;height:16px;border:3px solid #07090d}
+  @keyframes ring{0%{transform:scale(.4);opacity:.9}100%{transform:scale(1.6);opacity:0}}
+  .flow{stroke-dasharray:6 8;animation:flow 1.2s linear infinite}
+  @keyframes flow{to{stroke-dashoffset:-28}}
+  .map-empty[hidden]{display:none}
+  .map-empty{position:absolute;inset:52px 20px 18px;display:grid;place-items:center;color:var(--muted);font-family:var(--mono);font-size:12.5px;text-align:center;pointer-events:none}
+
+  /* severity + top attackers */
+  .sev-bar{display:flex;height:10px;border-radius:6px;overflow:hidden;background:var(--line);margin-bottom:14px}
+  .sev-bar div{height:100%;transition:width 1s cubic-bezier(.2,.8,.2,1)}
+  .legend{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:20px}
+  .legend div{font-family:var(--mono);font-size:12px;color:var(--muted)}
+  .legend b{display:block;font-size:22px;color:var(--text);margin-bottom:2px}
+  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:1px}
+  .atk{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--line)}
+  .atk .flag{width:24px;flex:none;text-align:center;font-family:var(--mono);font-size:11px;color:var(--muted)}
+  .atk .flag img{width:22px;height:15px;object-fit:cover;border-radius:3px;display:block;box-shadow:0 0 0 1px rgba(255,255,255,.08)}
+  .atk .ip{font-family:var(--mono);font-size:13px}
+  .atk .meta{color:var(--muted);font-size:11.5px;margin-top:2px}
+  .atk .cnt{margin-left:auto;font-family:var(--mono);font-size:12px;color:var(--muted);text-align:right}
+
+  /* histogram */
+  .hist{position:relative;height:150px;display:flex;align-items:flex-end;gap:3px;padding-bottom:22px}
+  .hist .col{flex:1;display:flex;flex-direction:column-reverse;height:100%;position:relative;cursor:default}
+  .hist .seg{width:100%;border-radius:2px 2px 0 0;transform-origin:bottom;animation:grow .9s cubic-bezier(.2,.8,.2,1) both}
+  .hist .n{background:#2a3546}
+  .hist .a{background:linear-gradient(180deg,#ff6a77,var(--crit));box-shadow:0 0 10px rgba(255,59,78,.35)}
+  .hist .tk{position:absolute;bottom:-20px;left:0;font-family:var(--mono);font-size:10.5px;color:var(--dim);white-space:nowrap}
+  .hist .col:hover .seg{filter:brightness(1.3)}
+  @keyframes grow{from{transform:scaleY(0)}}
+  .tip{position:fixed;pointer-events:none;background:#121922;border:1px solid var(--line2);border-radius:8px;padding:8px 10px;font-family:var(--mono);font-size:11.5px;opacity:0;transition:opacity .12s;z-index:9999;box-shadow:0 8px 24px rgba(0,0,0,.5)}
+  .hleg{display:flex;gap:16px;font-family:var(--mono);font-size:11.5px;color:var(--muted)}
+
+  /* timeline */
+  .tl{position:relative}
+  .tl-axis{position:relative;height:22px;margin-left:250px;font-family:var(--mono);font-size:10.5px;color:var(--dim);border-bottom:1px solid var(--line);padding-bottom:6px;margin-bottom:6px}
+  .tl-row{display:flex;align-items:center;height:34px}
+  .tl-lbl{width:250px;flex:none;padding-right:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12.5px}
+  .tl-lbl small{font-family:var(--mono);color:var(--muted);font-size:11px;margin-left:6px}
+  .tl-axis span{position:absolute;transform:translateX(-50%)}.tl-axis span:first-child{transform:none}.tl-axis span:last-child{transform:translateX(-100%)}
+  .tl-body{position:relative}
+  .tl-grid{position:absolute;top:0;bottom:0;left:250px;right:0;pointer-events:none}
+  .tl-grid i{position:absolute;top:0;bottom:0;width:1px;background:var(--line)}
+  .tl-track{position:relative;flex:1;height:100%}
+  .tl-bar{position:absolute;top:9px;height:16px;min-width:6px;border-radius:4px;background:var(--c);box-shadow:0 0 14px color-mix(in srgb,var(--c) 55%,transparent);transform-origin:left;animation:sweep 1s cubic-bezier(.2,.8,.2,1) both}
+  @keyframes sweep{from{transform:scaleX(0)}}
+
+  /* findings */
+  .finding{border:1px solid var(--line);border-left:3px solid var(--c);border-radius:10px;padding:14px 16px;margin-bottom:10px;background:rgba(255,255,255,.012)}
+  .f-top{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .sev{font-family:var(--mono);font-size:10.5px;font-weight:700;letter-spacing:.1em;padding:3px 8px;border-radius:5px;color:var(--c);background:color-mix(in srgb,var(--c) 14%,transparent);border:1px solid color-mix(in srgb,var(--c) 40%,transparent)}
+  .finding.CRITICAL .sev{color:#fff;background:var(--crit)}
+  .f-title{font-weight:600;font-size:14px}
+  .f-ip{margin-left:auto;font-family:var(--mono);font-size:12px;color:var(--muted)}
+  .f-sum{color:#b9c4d2;font-size:13px;line-height:1.55;margin:9px 0 6px}
+  .f-meta{font-family:var(--mono);font-size:11px;color:var(--dim)}
+  details{margin-top:8px}
+  summary{list-style:none;cursor:pointer;font-family:var(--mono);font-size:11px;color:var(--muted);user-select:none}
+  summary::-webkit-details-marker{display:none}
+  summary:hover{color:var(--text)}
+  details[open] summary{color:var(--text)}
+  pre.ev{margin-top:8px;background:#05070a;border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-family:var(--mono);font-size:11px;line-height:1.6;color:#9fb0c3;white-space:pre-wrap;word-break:break-all}
+
+  /* AI report */
+  .ai-badge{font-family:var(--mono);font-size:10.5px;color:#c9b8ff;background:rgba(150,120,255,.12);border:1px solid rgba(150,120,255,.35);padding:3px 8px;border-radius:5px;letter-spacing:.06em}
+  .report{max-height:760px;overflow:auto;padding-right:6px;line-height:1.6;font-size:13.5px;color:#c8d2de}
+  .report::-webkit-scrollbar{width:6px}.report::-webkit-scrollbar-thumb{background:var(--line2);border-radius:3px}
+  .report h1{display:none}
+  .report h2{font-size:12px;font-family:var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--text);margin:20px 0 8px;padding-top:14px;border-top:1px solid var(--line)}
+  .report h2:first-of-type{margin-top:0;padding-top:0;border:none}
+  .report h3{font-size:13.5px;margin:14px 0 4px;color:var(--text)}
+  .report p,.report li{margin:5px 0}
+  .report ul,.report ol{padding-left:20px}
+  .report strong{color:var(--text)}
+  .report code{font-family:var(--mono);font-size:12px;background:#05070a;border:1px solid var(--line);padding:1px 5px;border-radius:4px;color:#ffb4bc}
+  .report pre{background:#05070a;border:1px solid var(--line);border-radius:8px;padding:12px 14px;margin:8px 0;overflow:auto}
+  .report pre code{border:none;padding:0;background:none;color:#9be7c4;font-size:11.5px;line-height:1.7}
+  .report h2+p strong:first-child{color:var(--crit)}
+  .empty{color:var(--muted);font-family:var(--mono);font-size:12.5px;line-height:1.7}
+
+  footer{margin-top:26px;color:var(--dim);font-family:var(--mono);font-size:11px;text-align:center}
+  .fade{animation:fade .7s both}
+  @keyframes fade{from{opacity:0;transform:translateY(8px)}}
+  @media (max-width:1000px){.kpis{grid-template-columns:repeat(2,1fr)}.row2,.row3{grid-template-columns:1fr}.tl-axis{margin-left:150px}.tl-lbl{width:150px}.tl-grid{left:150px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="fade">
+    <div class="brand">
+      <div class="logo">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#ff3b4e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>
+      </div>
+      <div><h1>LOGWARDEN</h1><p id="sub"></p></div>
+    </div>
+    <div class="hdr-right"><span class="gen" id="gen"></span><span class="status" id="status"></span></div>
+  </header>
+
+  <section class="grid kpis" id="kpis"></section>
+
+  <section class="grid row2">
+    <div class="panel fade" style="animation-delay:.15s;display:flex;flex-direction:column">
+      <h2>Attack origins <span id="geo-note"></span></h2>
+      <div id="map"></div>
+      <div class="map-empty" id="map-empty" hidden>Geolocation unavailable (offline)<br>Run again with internet to see attacker locations.</div>
+    </div>
+    <div class="panel fade" style="animation-delay:.2s">
+      <h2>Severity</h2>
+      <div class="sev-bar" id="sevbar"></div>
+      <div class="legend" id="legend"></div>
+      <h2>Attacker IPs <span id="atk-n"></span></h2>
+      <div id="attackers"></div>
+    </div>
+  </section>
+
+  <section class="panel fade" style="animation-delay:.25s;margin-bottom:16px">
+    <h2>Traffic over time <div class="hleg"><span><i class="dot" style="background:#2a3546"></i>normal</span><span><i class="dot" style="background:var(--crit)"></i>attacker</span></div></h2>
+    <div class="hist" id="hist"></div>
+  </section>
+
+  <section class="panel fade" style="animation-delay:.3s;margin-bottom:16px">
+    <h2>Attack timeline <span id="tl-range"></span></h2>
+    <div class="tl" id="timeline"></div>
+  </section>
+
+  <section class="grid row3">
+    <div class="panel fade" style="animation-delay:.35s">
+      <h2>Findings <span id="f-n"></span></h2>
+      <div id="findings"></div>
+    </div>
+    <div class="panel fade" style="animation-delay:.4s">
+      <h2>AI incident report <span class="ai-badge">GENERATED BY LLM</span></h2>
+      <div class="report" id="report"></div>
+    </div>
+  </section>
+
+  <footer>Logwarden · rule-based detection + AI analysis · built by Răzvan Stîngu</footer>
+</div>
+<div class="tip" id="tip"></div>
+
+<script>
+const DATA = /*__DATA__*/null;
+const SEV = {CRITICAL:'var(--crit)', HIGH:'var(--high)', MEDIUM:'var(--med)', LOW:'var(--low)'};
+const SEVHEX = {CRITICAL:'#ff3b4e', HIGH:'#ff8a3d', MEDIUM:'#ffc94a', LOW:'#4aa8ff'};
+const RANK = {CRITICAL:0, HIGH:1, MEDIUM:2, LOW:3};
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const flag = cc => cc ? `<img src="https://flagcdn.com/w40/${cc.toLowerCase()}.png" alt="${cc}" onerror="this.replaceWith('${cc}')">` : '··';
+const F = DATA.findings, S = DATA.stats;
+const count = s => F.filter(f => f.severity === s).length;
+
+/* header */
+$('sub').textContent = `Incident overview · ${DATA.server.label}`;
+$('gen').textContent = `generated ${DATA.generated}`;
+const st = $('status');
+if (count('CRITICAL')) { st.className = 'status crit'; st.textContent = 'COMPROMISED'; }
+else if (F.length)     { st.className = 'status high'; st.textContent = 'UNDER ATTACK'; }
+else                   { st.className = 'status ok';   st.textContent = 'SECURE'; }
+
+/* KPIs with count-up */
+const kpis = [
+  {v:S.lines, l:'Log lines analyzed', sub:`${S.ssh} SSH · ${S.web} HTTP`},
+  {v:S.findings, l:'Attacks detected', sub:`${count('HIGH')} high · ${count('MEDIUM')} medium`},
+  {v:S.attackers, l:'Attacker IPs', sub:`${new Set(Object.values(DATA.geo).map(g => g.country)).size || '—'} countries`},
+  {v:count('CRITICAL'), l:'Critical incidents', sub: count('CRITICAL') ? 'action required now' : 'none', alert: count('CRITICAL') > 0},
+];
+$('kpis').innerHTML = kpis.map((k, i) =>
+  `<div class="panel kpi fade ${k.alert ? 'alert' : ''}" style="animation-delay:${.05 * i}s"><div class="v" data-v="${k.v}">0</div><div class="l">${k.l}</div><div class="sub">${k.sub}</div></div>`).join('');
+document.querySelectorAll('.kpi .v').forEach(el => {
+  const target = +el.dataset.v, t0 = performance.now(), dur = 1200;
+  const tick = now => { const p = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - p, 3);
+    el.textContent = Math.round(target * e).toLocaleString('en-US'); if (p < 1) requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+});
+
+/* severity */
+const sevs = ['CRITICAL','HIGH','MEDIUM'];
+$('sevbar').innerHTML = sevs.map(s => `<div style="width:0;background:${SEV[s]}" data-w="${F.length ? count(s) / F.length * 100 : 0}"></div>`).join('');
+setTimeout(() => document.querySelectorAll('.sev-bar div').forEach(d => d.style.width = d.dataset.w + '%'), 300);
+$('legend').innerHTML = sevs.map(s => `<div><b>${count(s)}</b><i class="dot" style="background:${SEV[s]}"></i>${s.toLowerCase()}</div>`).join('');
+
+/* attackers list */
+const byIp = {};
+F.forEach(f => { const a = byIp[f.ip] ||= {ip:f.ip, events:0, worst:'LOW', attacks:[]};
+  a.events = Math.max(a.events, f.count); a.attacks.push(f.attack); if (RANK[f.severity] < RANK[a.worst]) a.worst = f.severity; });
+const atk = Object.values(byIp).sort((a, b) => RANK[a.worst] - RANK[b.worst] || b.events - a.events);
+$('atk-n').textContent = atk.length;
+$('attackers').innerHTML = atk.map(a => { const g = DATA.geo[a.ip];
+  return `<div class="atk"><span class="flag">${flag(g && g.countryCode)}</span><div><div class="ip"><i class="dot" style="background:${SEV[a.worst]}"></i>${a.ip}</div>
+  <div class="meta">${g ? esc(`${g.city ? g.city + ', ' : ''}${g.country} · ${g.isp || ''}`) : 'location unknown'}</div></div>
+  <div class="cnt">${a.events} events<br><span style="color:${SEV[a.worst]}">${a.worst.toLowerCase()}</span></div></div>`; }).join('');
+
+/* map */
+(function () {
+  const pts = atk.filter(a => DATA.geo[a.ip]);
+  if (typeof L === 'undefined') { $('map-empty').hidden = false; $('map-empty').textContent = 'Map library could not load (offline).'; return; }
+  const map = L.map('map', {zoomControl:false, attributionControl:true, worldCopyJump:true, scrollWheelZoom:false}).setView([30, 15], 2);
+  // Vector world map (Natural Earth via world-atlas): no API key, styled to match the dashboard
+  fetch('https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json').then(r => r.json()).then(topo => {
+    const alias = {'United States':'United States of America','The Netherlands':'Netherlands','Czechia':'Czechia','Republic of Lithuania':'Lithuania'};
+    const hot = new Set(Object.values(DATA.geo).map(g => alias[g.country] || g.country));
+    const world = topojson.feature(topo, topo.objects.countries);
+    world.features = world.features.filter(f => f.properties.name !== 'Antarctica');
+    // countries crossing the 180° meridian (Russia, Alaska, Fiji): shift western longitudes so rings stay continuous
+    const fixRing = ring => ring.some((p, i) => i && Math.abs(p[0] - ring[i - 1][0]) > 180) ? ring.map(([x, y]) => [x < 0 ? x + 360 : x, y]) : ring;
+    world.features.forEach(f => { const g = f.geometry; if (!g) return;
+      if (g.type === 'Polygon') g.coordinates = g.coordinates.map(fixRing);
+      if (g.type === 'MultiPolygon') g.coordinates = g.coordinates.map(poly => poly.map(fixRing)); });
+    L.geoJSON(world, {interactive:false,
+      style: f => ({color:'#24303f', weight:.7, fillColor: hot.has(f.properties.name) ? '#2a1820' : '#121a24', fillOpacity:1})
+    }).addTo(map).bringToBack();
+  }).catch(() => { $('map-empty').hidden = false; $('map-empty').textContent = 'World map could not load (offline).'; });
+  map.attributionControl.addAttribution('Natural Earth');
+  const srv = [DATA.server.lat, DATA.server.lon];
+  L.marker(srv, {icon: L.divIcon({className:'', html:'<div class="pin srv"></div>', iconSize:[16,16], iconAnchor:[8,8]})})
+    .addTo(map).bindPopup(`<b>${esc(DATA.server.label)}</b><br>your server`);
+  if (!pts.length) { $('map-empty').hidden = false; return; }
+  $('geo-note').textContent = `${pts.length} located`;
+  const bounds = [srv];
+  pts.forEach((a, i) => {
+    const g = DATA.geo[a.ip], ll = [g.lat, g.lon], c = SEVHEX[a.worst];
+    bounds.push(ll);
+    const mid = [(ll[0] + srv[0]) / 2 + Math.abs(ll[1] - srv[1]) * 0.18, (ll[1] + srv[1]) / 2];   // curved arc
+    const arc = [];
+    for (let t = 0; t <= 1.0001; t += 0.05) arc.push([
+      (1 - t) ** 2 * ll[0] + 2 * (1 - t) * t * mid[0] + t * t * srv[0],
+      (1 - t) ** 2 * ll[1] + 2 * (1 - t) * t * mid[1] + t * t * srv[1]]);
+    setTimeout(() => L.polyline(arc, {color:c, weight:1.6, opacity:.8, className:'flow'}).addTo(map), 400 + i * 180);
+    L.marker(ll, {icon: L.divIcon({className:'', html:`<div class="pin" style="--c:${c}"></div>`, iconSize:[14,14], iconAnchor:[7,7]})})
+      .addTo(map).bindPopup(`<b style="font-family:var(--mono)">${a.ip}</b> ${flag(g.countryCode)}<br>${esc(g.city || '')}${g.city ? ', ' : ''}${esc(g.country)}<br><span style="color:#7d8a9c">${esc(g.isp || '')}</span><br><br>${a.attacks.map(esc).join('<br>')}`);
+  });
+  map.fitBounds(bounds, {padding:[40, 40], maxZoom:4});
+})();
+
+/* histogram */
+(function () {
+  const H = DATA.histogram, max = Math.max(1, ...H.map(h => h.normal + h.attack)), tip = $('tip');
+  const every = Math.ceil(H.length / 10);
+  $('hist').innerHTML = H.map((h, i) => `<div class="col" data-i="${i}">
+      <div class="seg n" style="height:${h.normal / max * 100}%;animation-delay:${i * 12}ms"></div>
+      <div class="seg a" style="height:${h.attack / max * 100}%;animation-delay:${i * 12 + 150}ms"></div>
+      ${i % every === 0 ? `<span class="tk">${h.t}</span>` : ''}</div>`).join('');
+  $('hist').addEventListener('mousemove', e => { const col = e.target.closest('.col'); if (!col) return tip.style.opacity = 0;
+    const h = H[col.dataset.i]; tip.innerHTML = `${h.t}<br><span style="color:#7d8a9c">normal</span> ${h.normal}<br><span style="color:#ff3b4e">attacker</span> ${h.attack}`;
+    tip.style.left = e.clientX + 14 + 'px'; tip.style.top = e.clientY - 10 + 'px'; tip.style.opacity = 1; });
+  $('hist').addEventListener('mouseleave', () => tip.style.opacity = 0);
+})();
+
+/* timeline */
+(function () {
+  if (!F.length) { $('timeline').innerHTML = '<p class="empty">No attacks detected.</p>'; return; }
+  const ts = s => new Date(s.replace(' ', 'T')).getTime();
+  let t0 = Math.min(...F.map(f => ts(f.first_seen))), t1 = Math.max(...F.map(f => ts(f.last_seen)));
+  const hr = 3600e3; t0 = Math.floor(t0 / hr) * hr; t1 = Math.ceil(t1 / hr) * hr; const span = t1 - t0 || hr;
+  const fmt = t => new Date(t).toTimeString().slice(0, 5);
+  $('tl-range').textContent = `${fmt(t0)} → ${fmt(t1)}`;
+  const hours = Math.round(span / hr), step = Math.ceil(hours / 8);
+  const marks = []; for (let h = 0; h <= hours; h += step) marks.push(h * hr / span * 100);
+  const ticks = marks.map(p => `<span style="left:${p}%">${fmt(t0 + span * p / 100)}</span>`).join('');
+  const grid = marks.map(p => `<i style="left:${p}%"></i>`).join('');
+  const rows = [...F].sort((a, b) => ts(a.first_seen) - ts(b.first_seen)).map((f, i) => {
+    const l = (ts(f.first_seen) - t0) / span * 100, w = Math.max(.6, (ts(f.last_seen) - ts(f.first_seen)) / span * 100);
+    return `<div class="tl-row"><div class="tl-lbl" title="${esc(f.attack)}">${esc(f.attack)}<small>${f.ip}</small></div>
+      <div class="tl-track"><div class="tl-bar" style="--c:${SEV[f.severity]};left:${l}%;width:${w}%;animation-delay:${.4 + i * .1}s"
+      title="${f.first_seen.slice(11)} → ${f.last_seen.slice(11)}"></div></div></div>`; }).join('');
+  $('timeline').innerHTML = `<div class="tl-axis">${ticks}</div><div class="tl-body"><div class="tl-grid">${grid}</div>${rows}</div>`;
+})();
+
+/* findings */
+$('f-n').textContent = F.length;
+$('findings').innerHTML = F.map(f => `<div class="finding ${f.severity}" style="--c:${SEV[f.severity]}">
+  <div class="f-top"><span class="sev">${f.severity}</span><span class="f-title">${esc(f.attack)}</span><span class="f-ip">${f.ip}</span></div>
+  <p class="f-sum">${esc(f.summary)}</p>
+  <div class="f-meta">${f.count} events · ${f.first_seen.slice(11)} → ${f.last_seen.slice(11)}</div>
+  <details><summary>+ raw log evidence (${f.evidence.length})</summary><pre class="ev">${f.evidence.map(esc).join('\n')}</pre></details>
+</div>`).join('') || '<p class="empty">No attacks detected. ✅</p>';
+
+/* AI report */
+if (!DATA.report) $('report').innerHTML = '<p class="empty">No AI report yet.<br>Run <code>python report.py</code>, then rebuild the dashboard.</p>';
+else if (typeof marked !== 'undefined') $('report').innerHTML = marked.parse(DATA.report.replace(/</g, '&lt;'));
+else $('report').innerHTML = `<pre style="white-space:pre-wrap">${esc(DATA.report)}</pre>`;
+</script>
+</body>
+</html>

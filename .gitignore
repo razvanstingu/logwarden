@@ -1,0 +1,14 @@
+# secrets
+.env
+
+# generated output
+findings.json
+report.md
+
+# python
+__pycache__/
+*.pyc
+.venv/
+.idea/
+dashboard.html
+geo_cache.json
